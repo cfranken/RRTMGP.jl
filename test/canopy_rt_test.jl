@@ -171,49 +171,17 @@ include(joinpath(@__DIR__, "read_clear_sky.jl"))
     @test canopy_absorbed_sw > 0  # canopy must absorb some SW
     @test toa_incoming > 0
 
-    # --- LW solve ---
-    lws = TwoStreamLWCanopyRTE(grid_atm; canopy, params = param_set)
-    solve_lw!(lws, as, lookup_lw)
-
-    flux_up_lw_arr = Array(lws.flux.flux_up)
-    flux_dn_lw_arr = Array(lws.flux.flux_dn)
-
-    lw_toa_dn = flux_dn_lw_arr[nlev_total, 1]
-    lw_toa_up = flux_up_lw_arr[nlev_total, 1]
-    lw_soil_dn = flux_dn_lw_arr[1, 1]
-    lw_soil_up = flux_up_lw_arr[1, 1]
-    lw_soil_absorbed = lw_soil_dn - lw_soil_up
-
-    canopy_absorbed_lw = FT(0)
-    for ilay in 1:ncanlay
-        flux_in = flux_dn_lw_arr[ilay + 1, 1] + flux_up_lw_arr[ilay, 1]
-        flux_out = flux_dn_lw_arr[ilay, 1] + flux_up_lw_arr[ilay + 1, 1]
-        canopy_absorbed_lw += flux_in - flux_out
-    end
-
-    atm_absorbed_lw = FT(0)
-    for ilay in (ncanlay + 1):(nlay_atm + ncanlay)
-        flux_in = flux_dn_lw_arr[ilay + 1, 1] + flux_up_lw_arr[ilay, 1]
-        flux_out = flux_dn_lw_arr[ilay, 1] + flux_up_lw_arr[ilay + 1, 1]
-        atm_absorbed_lw += flux_in - flux_out
-    end
-
-    lw_residual = lw_toa_dn - lw_toa_up - atm_absorbed_lw - canopy_absorbed_lw - lw_soil_absorbed
-
-    println("\n--- LW Energy Conservation ---")
-    println("  TOA ↓:           $(round(lw_toa_dn, digits=2))")
-    println("  TOA ↑ (OLR):     $(round(lw_toa_up, digits=2))")
-    println("  Atm absorbed:    $(round(atm_absorbed_lw, digits=2))")
-    println("  Canopy absorbed: $(round(canopy_absorbed_lw, digits=2))")
-    println("  Soil absorbed:   $(round(lw_soil_absorbed, digits=2))")
-    println("  Residual:        $(round(lw_residual, digits=6))")
-
-    @test abs(lw_residual) < 1e-4
-    @test lw_toa_up > 0  # OLR must be positive
+    # NOTE: canopy LW solve has been moved out of RRTMGP. Downstream
+    # packages (e.g. CanopyColumn.jl) assemble the expanded-column LW
+    # τ/ssa/g + Planck sources themselves and call `rte_lw_2stream!`
+    # directly. This test focuses on the SW canopy path that remains
+    # in RRTMGP.
 
     # --- fAPAR and green-APAR diagnostics ---
-    # rad_output was already passed to solve_sw! above — apar_by_band is accumulated
-    compute_canopy_radiation!(rad_output, sws.flux, lws.flux, canopy, nlay_atm, bnd_lims_wn)
+    # rad_output was already passed to solve_sw! above — apar_by_band is accumulated.
+    # `flux_lw = nothing` skips the LW absorption computation in
+    # `compute_canopy_radiation!`.
+    compute_canopy_radiation!(rad_output, sws.flux, nothing, canopy, nlay_atm, bnd_lims_wn)
 
     fAPAR_val = Array(rad_output.fAPAR)[1]
     total_apar = sum(Array(rad_output.apar)[:, 1])

@@ -123,85 +123,12 @@ function fill_canopy_sw_optics!(
     return nothing
 end
 
-"""
-    fill_canopy_lw_optics!(op_exp, op_atm, canopy, ibnd_lw, gcol, nlay_atm)
-
-Fill expanded column optical properties for one LW g-point and column.
-
-Uses hemispheric-mean G for optical depth (LW is diffuse-only) and
-`leaf_omega_lw` for single scattering albedo. Asymmetry parameter is zero
-(isotropic LW scattering: leaf R_lw = T_lw).
-"""
-function fill_canopy_lw_optics!(
-    op_exp::TwoStream,
-    op_atm::TwoStream,
-    canopy::CanopyState,
-    ibnd_lw::Int,
-    gcol::Int,
-    nlay_atm::Int,
-)
-    ncanlay = canopy.ncanlay
-    FT = eltype(op_exp.τ)
-
-    # Copy atmospheric optics to upper layers
-    @inbounds for ilay in 1:nlay_atm
-        op_exp.τ[ncanlay + ilay, gcol] = op_atm.τ[ilay, gcol]
-        op_exp.ssa[ncanlay + ilay, gcol] = op_atm.ssa[ilay, gcol]
-        op_exp.g[ncanlay + ilay, gcol] = op_atm.g[ilay, gcol]
-    end
-
-    # Fill canopy LW optics
-    G_h = canopy.G_hemi[gcol]
-    ω_lw = canopy.leaf_omega_lw[ibnd_lw, gcol]
-
-    @inbounds for ilay in 1:ncanlay
-        lai = canopy.lai_layer[ilay, gcol]
-        op_exp.τ[ilay, gcol] = FT(G_h) * FT(lai)
-        op_exp.ssa[ilay, gcol] = FT(ω_lw)
-        op_exp.g[ilay, gcol] = FT(0)  # isotropic scattering
-    end
-    return nothing
-end
-
-"""
-    fill_canopy_lw_sources!(sf_exp, sf_atm, canopy, ibnd_lw, gcol, nlay_atm, t_planck, totplnk_band)
-
-Fill expanded column Planck sources for LW canopy layers.
-
-Copies atmospheric level sources to upper levels of the expanded column and
-scales canopy level sources by `B(T_canopy) / B(T_ref)` to preserve the
-planckfrac weighting from the atmospheric solver.
-"""
-function fill_canopy_lw_sources!(
-    sf_exp::SourceLW2Str,
-    sf_atm::SourceLW2Str,
-    canopy::CanopyState,
-    ibnd_lw::Int,
-    gcol::Int,
-    nlay_atm::Int,
-    t_planck,
-    totplnk_band,
-)
-    ncanlay = canopy.ncanlay
-    FT = eltype(sf_exp.lev_source)
-
-    # Copy atmospheric sources to upper levels of expanded column
-    @inbounds for ilev in 1:(nlay_atm + 1)
-        sf_exp.lev_source[ncanlay + ilev, gcol] = sf_atm.lev_source[ilev, gcol]
-    end
-
-    # Scale canopy levels by B(T_can)/B(T_ref)
-    # T_ref = atmospheric bottom level temperature = canopy top
-    T_ref = canopy.t_canopy_lev[ncanlay + 1, gcol]
-    B_ref = planck_interp(FT(T_ref), t_planck, totplnk_band)
-
-    @inbounds for ilev in 1:ncanlay
-        T_can = canopy.t_canopy_lev[ilev, gcol]
-        B_can = planck_interp(FT(T_can), t_planck, totplnk_band)
-        sf_exp.lev_source[ilev, gcol] = sf_atm.lev_source[1, gcol] * (B_can / B_ref)
-    end
-
-    # Surface Planck source
-    sf_exp.sfc_source[gcol] = sf_atm.sfc_source[gcol]
-    return nothing
-end
+# LW canopy optics and Planck source assembly are NOT provided here.
+# Downstream packages (e.g. CanopyColumn.jl) construct their own
+# expanded-column LW optical properties + Planck sources from their
+# own canopy physics (leaf optics, leaf vs canopy-air temperature
+# convention, source-of-truth for ground emission) and call the
+# generic two-stream solver `RRTMGP.RTESolver.rte_lw_2stream!` directly.
+# Keeping this assembly out of RRTMGP avoids conflating leaf, canopy-air,
+# ground, and atm-bottom temperatures inside an RT package whose job
+# should stop at "given τ/ssa/g and Planck sources, solve fluxes".

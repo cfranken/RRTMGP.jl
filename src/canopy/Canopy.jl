@@ -16,8 +16,6 @@ export CanopyState,
     compute_beta_dir,
     planck_interp,
     fill_canopy_sw_optics!,
-    fill_canopy_lw_optics!,
-    fill_canopy_lw_sources!,
     compute_canopy_radiation!
 
 """

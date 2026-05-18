@@ -14,14 +14,21 @@ using ..Optics
 using ..LookUpTables
 using ..Canopy
 
-export solve_lw!, solve_sw!
+# Public API:
+#   - `solve_lw!`, `solve_sw!`: high-level solvers for the atm-only and
+#     atm+canopy-SW RTEs already shipped with RRTMGP.
+#   - `rte_lw_2stream!`: the generic per-g-point longwave two-stream kernel.
+#     Exported so downstream canopy/land packages can run their own
+#     expanded-column LW with externally-assembled τ/ssa/g and Planck
+#     sources (see CanopyColumn.jl for the canonical example).
+export solve_lw!, solve_sw!, rte_lw_2stream!
 
 include("longwave1scalar.jl")
 include("longwave2stream.jl")
 include("shortwave1scalar.jl")
 include("shortwave2stream.jl")
 include("sw_canopy_solve.jl")
-include("lw_canopy_solve.jl")
+# lw_canopy_solve.jl removed — canopy LW assembly lives in downstream packages
 
 
 """
@@ -224,27 +231,9 @@ function solve_sw!(
     apply_metric_scaling!(flux, metric_scaling)
 end
 
-"""
-    solve_lw!(canopy_rte::TwoStreamLWCanopyRTE, as, lookup_lw, ...)
-
-`Two Stream` RTE solver for the longwave problem with coupled canopy.
-
-Uses standard LW 2-stream coefficients with temperature-scaled Planck sources
-for canopy layers.
-"""
-function solve_lw!(
-    (; context, op_atm, op_exp, src_atm, src_exp, bcs, fluxb, flux, canopy)::TwoStreamLWCanopyRTE,
-    as::AtmosphericState,
-    lookup_lw::LookUpLW,
-    lookup_lw_cld::Union{LookUpCld, Nothing} = nothing,
-    lookup_lw_aero::Union{LookUpAerosolMerra, Nothing} = nothing,
-    metric_scaling::M = nothing,
-) where {M}
-    rte_lw_2stream_canopy_solve!(
-        context.device, fluxb, flux, op_atm, op_exp, bcs,
-        src_atm, src_exp, as, lookup_lw, lookup_lw_cld, lookup_lw_aero, canopy,
-    )
-    apply_metric_scaling!(flux, metric_scaling)
-end
+# `solve_lw!(::TwoStreamLWCanopyRTE, ...)` has been removed. Downstream
+# canopy packages should call the generic `rte_lw_2stream!` kernel
+# directly with their own assembled τ/ssa/g, Planck level sources, and
+# surface source.
 
 end

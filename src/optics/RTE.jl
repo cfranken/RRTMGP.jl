@@ -15,7 +15,7 @@ import ..Parameters as RP
 using ..Canopy
 
 export NoScatLWRTE, TwoStreamLWRTE, NoScatSWRTE, TwoStreamSWRTE,
-    TwoStreamSWCanopyRTE, TwoStreamLWCanopyRTE
+    TwoStreamSWCanopyRTE
 
 """
     NoScatLWRTE(
@@ -277,64 +277,12 @@ function TwoStreamSWCanopyRTE(
 end
 
 
-"""
-    TwoStreamLWCanopyRTE
-
-A high-level RRTMGP data structure for `2-stream` longwave simulation
-with coupled atmosphere-canopy radiative transfer.
-
-# Fields
-$(DocStringExtensions.FIELDS)
-"""
-struct TwoStreamLWCanopyRTE{C, OPA <: TwoStream, OPE <: TwoStream, SLA, SLE, BC <: LwBCs, FXBL, FXL <: FluxLW, CS <: CanopyState}
-    "ClimaComms context"
-    context::C
-    "atmospheric optical properties (nlay_atm layers)"
-    op_atm::OPA
-    "expanded column optical properties (nlay_atm + ncanlay layers)"
-    op_exp::OPE
-    "atmospheric longwave source"
-    src_atm::SLA
-    "expanded column longwave source"
-    src_exp::SLE
-    "longwave boundary conditions (soil emissivity)"
-    bcs::BC
-    "temporary storage for per-gpoint fluxes (expanded dims)"
-    fluxb::FXBL
-    "accumulated longwave fluxes (expanded dims)"
-    flux::FXL
-    "canopy state"
-    canopy::CS
-end
-Adapt.@adapt_structure TwoStreamLWCanopyRTE
-
-function TwoStreamLWCanopyRTE(
-    grid_params::RRTMGPGridParams;
-    canopy::CanopyState,
-    params,
-)
-    (; context) = grid_params
-    FT = eltype(grid_params)
-    nlay_atm = grid_params.nlay
-    ncol = grid_params.ncol
-    ncanlay = canopy.ncanlay
-
-    # Atmospheric-dimension workspace
-    op_atm = TwoStream(grid_params)
-    src_atm = SourceLW2Str(grid_params; params)
-
-    # Expanded-dimension workspace
-    grid_exp = RRTMGPGridParams(FT; context, nlay = nlay_atm + ncanlay, ncol)
-    op_exp = TwoStream(grid_exp)
-    src_exp = SourceLW2Str(grid_exp; params)
-    fluxb = FluxLW(grid_exp)
-    flux = FluxLW(grid_exp)
-
-    # BCs use soil emissivity from canopy state
-    bcs = LwBCs(canopy.soil_emis, nothing)
-
-    return TwoStreamLWCanopyRTE(context, op_atm, op_exp, src_atm, src_exp, bcs, fluxb, flux, canopy)
-end
+# `TwoStreamLWCanopyRTE` has been removed: the canopy LW assembly
+# (leaf vs canopy-air vs ground vs atm-bottom source temperatures) is
+# canopy-specific knowledge that belongs in downstream packages. They
+# can allocate their own workspaces with `TwoStream(...)`,
+# `SourceLW2Str(...; params)`, `LwBCs(...)`, `FluxLW(...)` directly
+# and call the generic `rte_lw_2stream!` kernel.
 
 
 end
