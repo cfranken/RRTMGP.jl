@@ -89,8 +89,28 @@ end
 function check_canopy_public_driver(; gpu = false)
     p=TOML.parsefile(joinpath(@__DIR__, "canopy_transport_regression.toml"))
     @testset "Public canopy driver (CUDA=$gpu)" begin
-        for FT in (Float32, Float64)
-            f=canopy_public_fixture(FT, p)
+        for FT in (Float32, Float64),
+            total_lai in
+            (zero(last(p["optics"]["lai"])), last(p["optics"]["lai"]))
+
+            case = deepcopy(p)
+            case["optics"]["lai"][end] = total_lai
+            f=canopy_public_fixture(FT, case)
+            rtol=FT(
+                p["numerics"][FT===Float32 ? "float32_rtol" : "float64_rtol"],
+            )
+            atol=FT(p["numerics"]["flux_roundoff_ulps"])*eps(FT)*FT(
+                p["forcing"]["direct"]+p["forcing"]["diffuse"],
+            )
+            # The atmosphere retains its existing clear-sky FP32 error budget.
+            # It is tested separately from the stricter canopy-only coefficients.
+            flux_atol =
+                FT===Float32 ? FT(p["atmosphere"]["float32_flux_atol"]) : atol
+            truth =
+                FT===Float32 ? canopy_public_fixture(Float64, case) : nothing
+            if !isnothing(truth)
+                solve_sw!(truth.solver, truth.as, truth.lookup)
+            end
             solve_sw!(f.solver, f.as, f.lookup; rad_output = f.output)
             reference=deepcopy(f.output)
             solve_sw!(f.solver, f.as, f.lookup; rad_output = f.output)
@@ -99,7 +119,21 @@ function check_canopy_public_driver(; gpu = false)
             @test all(isfinite, f.solver.flux.flux_dn_dir)
             @test all(iszero, f.solver.flux.flux_dn_dir[:, end])
             @test f.solver.flux.flux_dn[end, end]≈FT(p["forcing"]["diffuse"])
-            @test sum(f.output.apar_by_band[:, :, end])>zero(FT)
+            if iszero(total_lai)
+                @test maximum(abs, f.output.apar_by_band)<=atol
+            else
+                @test sum(f.output.apar_by_band[:, :, end])>zero(FT)
+            end
+            if !isnothing(truth)
+                for name in (:flux_up, :flux_dn, :flux_dn_dir)
+                    @test maximum(
+                        abs.(
+                            getproperty(f.solver.flux, name) .-
+                            getproperty(truth.solver.flux, name),
+                        ),
+                    )<=flux_atol
+                end
+            end
             if gpu
                 context=ClimaComms.SingletonCommsContext(
                     ClimaComms.CUDADevice(),
@@ -128,22 +162,19 @@ function check_canopy_public_driver(; gpu = false)
                 solve_sw!(solver, as, lookup; rad_output = output)
                 CUDA.synchronize()
                 @test Array(output.apar_by_band)==first_abs
-                rtol=FT(
-                    p["numerics"][FT===Float32 ? "float32_rtol" :
-                                  "float64_rtol"],
-                )
-                atol=FT(p["numerics"]["flux_roundoff_ulps"])*eps(FT)*FT(
-                    p["forcing"]["direct"]+p["forcing"]["diffuse"],
-                )
                 for name in (:flux_up, :flux_dn, :flux_dn_dir)
+                    actual = Array(getproperty(solver.flux, name))
+                    expected = getproperty(f.solver.flux, name)
                     @test all(
-                        isapprox.(
-                            Array(getproperty(solver.flux, name)),
-                            getproperty(f.solver.flux, name);
-                            rtol,
-                            atol,
-                        ),
+                        isapprox.(actual, expected; rtol, atol = flux_atol),
                     )
+                    if !isnothing(truth)
+                        @test maximum(
+                            abs.(
+                                actual .- getproperty(truth.solver.flux, name),
+                            ),
+                        )<=flux_atol
+                    end
                 end
                 for name in (:apar_by_band, :incident_by_band)
                     @test all(

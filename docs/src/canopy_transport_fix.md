@@ -91,3 +91,11 @@ These timings measure canopy transport with prescribed optical properties and
 prepared geometry. They exclude atmospheric gas optics, leaf physiology, SIF,
 and the angular APAR distribution. Hemispheric flux accuracy does not establish
 accuracy of those other quantities.
+
+The combined real-atmosphere FP32 comparison uses the existing clear-sky
+0.04 W m^-2 tolerance. With bounds checking enabled, a 0.0061 W m^-2 CPU/CUDA
+upward-flux discrepancy also occurs with the canopy removed (0.0059 W m^-2);
+both are within 0.013 W m^-2 of the FP64 reference. The public-driver regression
+therefore includes empty-canopy and FP64 controls, while retaining strict
+canopy-only coefficient, spectral-diagnostic and FT64 comparisons. This does not
+change the runtime solver or the benchmarked canopy physics.

@@ -40,6 +40,8 @@ columns = 19
 threads = 32
 
 [atmosphere]
+# Existing test/runtests.jl clear-sky FP32 tolerance, W m^-2.
+float32_flux_atol = 0.04
 # SI values used by the package's existing reference-atmosphere fixtures.
 gravity = 9.80665
 dry_air_molar_mass = 0.028964
