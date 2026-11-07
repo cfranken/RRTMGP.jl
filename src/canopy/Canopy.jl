@@ -9,7 +9,11 @@ import ..Parameters as RP
 using ..Sources
 using ..Optics
 
-export CanopyState,
+include("two_stream_coefficients.jl")
+
+export TwoStreamNumerics,
+    canopy_layer_coeffs,
+    CanopyState,
     CanopyRadiationOutput,
     canopy_2stream_props,
     canopy_sw_2stream_coeffs,
@@ -46,6 +50,10 @@ struct CanopyState{FT, V1, V2, V2B}
     G_hemi::V1
     "direct-beam backscatter fraction per SW band (nbnd_sw, ncol)"
     beta_dir::V2B
+    "diffuse hemispheric backscatter fraction per band (nbnd_sw,ncol)"
+    beta_diffuse::V2B
+    "typed thin-slab numerical controls"
+    numerics::TwoStreamNumerics{FT}
     "canopy level temperatures, bottom to top (ncanlay+1, ncol)"
     t_canopy_lev::V2
     "soil direct albedo per SW band (nbnd_sw, ncol)"
@@ -69,7 +77,13 @@ Adapt.@adapt_structure CanopyState
 Construct a `CanopyState` with all arrays allocated on the correct device.
 Arrays are initialized to zero and must be filled by the user before solving.
 """
-function CanopyState(grid_params::RRTMGPGridParams; ncanlay::Int, nbnd_sw::Int, nbnd_lw::Int)
+function CanopyState(
+    grid_params::RRTMGPGridParams;
+    ncanlay::Int,
+    nbnd_sw::Int,
+    nbnd_lw::Int,
+    numerics = TwoStreamNumerics(eltype(grid_params)),
+)
     DA = ClimaComms.array_type(grid_params)
     FT = eltype(grid_params)
     ncol = grid_params.ncol
@@ -81,6 +95,8 @@ function CanopyState(grid_params::RRTMGPGridParams; ncanlay::Int, nbnd_sw::Int, 
     G_dir = DA{FT, 1}(zeros(FT, ncol))
     G_hemi = DA{FT, 1}(zeros(FT, ncol))
     beta_dir = DA{FT, 2}(zeros(FT, nbnd_sw, ncol))
+    beta_diffuse = similar(beta_dir)
+    fill!(beta_diffuse, zero(FT))
     t_canopy_lev = DA{FT, 2}(zeros(FT, ncanlay + 1, ncol))
     soil_alb_direct = DA{FT, 2}(zeros(FT, nbnd_sw, ncol))
     soil_alb_diffuse = DA{FT, 2}(zeros(FT, nbnd_sw, ncol))
@@ -98,6 +114,8 @@ function CanopyState(grid_params::RRTMGPGridParams; ncanlay::Int, nbnd_sw::Int, 
         G_dir,
         G_hemi,
         beta_dir,
+        beta_diffuse,
+        numerics,
         t_canopy_lev,
         soil_alb_direct,
         soil_alb_diffuse,

@@ -28,7 +28,7 @@ using CanopyOptics
 using CanopyOptics: G, spherical_leaves
 using Unitful
 
-using Test
+using Test, TOML
 
 include(joinpath(@__DIR__, "reference_files.jl"))
 include(joinpath(@__DIR__, "read_clear_sky.jl"))
@@ -127,7 +127,12 @@ include(joinpath(@__DIR__, "read_clear_sky.jl"))
     end
 
     # --- SW solve ---
-    rad_output = CanopyRadiationOutput(grid_atm; ncanlay, nbnd_sw, η_car = FT(0.35))
+    spectral = TOML.parsefile(joinpath(@__DIR__, "canopy_transport_regression.toml"))["spectral"]
+    # Explicit synthetic within-band spectral assumption for this fixture.
+    lo, hi = FT(spectral["par_lower_wavenumber"]), FT(spectral["par_upper_wavenumber"])
+    par_band_weights = [max(zero(FT), min(hi,bnd_lims_wn[2,b])-max(lo,bnd_lims_wn[1,b])) /
+        (bnd_lims_wn[2,b]-bnd_lims_wn[1,b]) for b in 1:nbnd_sw]
+    rad_output = CanopyRadiationOutput(grid_atm; ncanlay, nbnd_sw, η_car = FT(0.35), par_band_weights)
     sws = TwoStreamSWCanopyRTE(grid_atm; canopy, cos_zenith, toa_flux)
     solve_sw!(sws, as, lookup_sw; rad_output)
 

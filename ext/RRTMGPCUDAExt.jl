@@ -38,7 +38,11 @@ import RRTMGP.RTESolver: rte_sw_2stream!
 import RRTMGP.RTESolver: rte_sw_noscat!
 import RRTMGP.RTESolver: rte_sw_noscat_solve!
 import RRTMGP.RTESolver: rte_sw_2stream_canopy_solve!
-import RRTMGP.Canopy: CanopyState, fill_canopy_sw_optics!
+import RRTMGP.Canopy:
+    CanopyState,
+    CanopyRadiationOutput,
+    fill_canopy_sw_optics!,
+    accumulate_canopy_band!
 import RRTMGP.Canopy: canopy_sw_2stream_coeffs, planck_interp
 import CUDA: threadIdx, blockIdx, blockDim, @cuda
 
@@ -50,7 +54,8 @@ function _configure_threadblock(max_threads, nitems)
     return (nthreads, nblocks)
 end
 
-_configure_threadblock(nitems) = _configure_threadblock(_max_threads_cuda(), nitems)
+_configure_threadblock(nitems) =
+    _configure_threadblock(_max_threads_cuda(), nitems)
 
 include(joinpath("cuda", "gray_atmospheric_states.jl"))
 include(joinpath("cuda", "rte_longwave_2stream.jl"))

@@ -1,7 +1,8 @@
 module RRTMGPCanopyOpticsExt
 
 import CanopyOptics
-import CanopyOptics: LeafDistribution, LeafProspectProProperties, LeafOpticalProperties
+import CanopyOptics:
+    LeafDistribution, LeafProspectProProperties, LeafOpticalProperties
 import CanopyOptics: prospect, createLeafOpticalStruct, G
 using Unitful: ustrip, @u_str
 
@@ -35,8 +36,9 @@ function fill_leaf_optics!(
     # Compute per-wavelength component absorption fractions
     (; N, Ccab, Ccar, Canth, Cbrown, Cw, Cm, Cprot, Ccbc) = leaf
     (; Kcab, Kcar, Kant, Kb, Kw, Km, Kp, Kcbc) = opti
-    K_unnorm = Ccab .* Kcab .+ Ccar .* Kcar .+ Canth .* Kant .+ Cbrown .* Kb .+
-               Cw .* Kw .+ Cm .* Km .+ Cprot .* Kp .+ Ccbc .* Kcbc
+    K_unnorm =
+        Ccab .* Kcab .+ Ccar .* Kcar .+ Canth .* Kant .+ Cbrown .* Kb .+
+        Cw .* Kw .+ Cm .* Km .+ Cprot .* Kp .+ Ccbc .* Kcbc
     FT = eltype(canopy.leaf_r)
     f_cab_λ = (Ccab .* Kcab) ./ max.(K_unnorm, eps(FT))
     f_car_λ = (Ccar .* Kcar) ./ max.(K_unnorm, eps(FT))
@@ -60,8 +62,10 @@ function fill_leaf_optics!(
 
             # Absorptance-weighted component fractions
             α_sum = sum(α_λ[idx])
-            f_cab_avg = α_sum > eps(FT) ? sum(f_cab_λ[idx] .* α_λ[idx]) / α_sum : FT(0)
-            f_car_avg = α_sum > eps(FT) ? sum(f_car_λ[idx] .* α_λ[idx]) / α_sum : FT(0)
+            f_cab_avg =
+                α_sum > eps(FT) ? sum(f_cab_λ[idx] .* α_λ[idx]) / α_sum : FT(0)
+            f_car_avg =
+                α_sum > eps(FT) ? sum(f_car_λ[idx] .* α_λ[idx]) / α_sum : FT(0)
 
             for gcol in 1:ncol
                 canopy.leaf_r[ibnd, gcol] = R_avg
@@ -79,48 +83,72 @@ end
 
 Fill `G_dir` from leaf angle distribution and zenith angle, set `G_hemi` to 0.5.
 """
-function fill_G!(canopy::CanopyState, ld::LeafDistribution, cos_zenith::AbstractVector)
-    ncol = length(cos_zenith)
-    G_vals = G(cos_zenith, ld)
-    for gcol in 1:ncol
-        canopy.G_dir[gcol] = G_vals[gcol]
-        canopy.G_hemi[gcol] = eltype(canopy.G_hemi)(0.5)
-    end
+function fill_G!(
+    canopy::CanopyState,
+    ld::LeafDistribution,
+    cos_zenith::AbstractVector;
+    quadrature = CanopyOptics.CanopyQuadrature(),
+)
+    FT = eltype(canopy.G_dir)
+    values = CanopyOptics.G(FT.(Array(cos_zenith)), ld; quadrature)
+    copyto!(canopy.G_dir, vec(values))
+    fill!(canopy.G_hemi, one(FT)/FT(2))
     return nothing
 end
 
 """
-    fill_beta_dir!(canopy::CanopyState, ld::LeafDistribution, cos_zenith; nθ=90, nφ=360)
+    fill_beta_dir!(canopy, ld, cos_zenith; quadrature=CanopyQuadrature())
 
-Precompute directional backscatter fraction `β_dir` for each SW band and column.
+Prepare direct/diffuse scattering and extinction from the same normalized
+continuous leaf-angle measure. Geometry preparation is on the host; results are
+copied to the canopy's storage. Nonpositive solar cosines have no direct source.
+The hemispheric coefficients use CanopyOptics' bi-Lambertian geometry.
 """
 function fill_beta_dir!(
     canopy::CanopyState,
     ld::LeafDistribution,
     cos_zenith::AbstractVector;
-    nθ = 90,
-    nφ = 360,
+    quadrature = CanopyOptics.CanopyQuadrature(),
+    nθ = nothing,
+    nφ = nothing,
 )
+    if !isnothing(nθ) || !isnothing(nφ)
+        quadrature = CanopyOptics.CanopyQuadrature(
+            n_leaf = isnothing(nθ) ? quadrature.n_leaf : nθ,
+            n_azimuth = isnothing(nφ) ? quadrature.n_azimuth : nφ,
+        )
+    end
     FT = eltype(canopy.beta_dir)
-    nbnd = size(canopy.beta_dir, 1)
-    ncol = size(canopy.beta_dir, 2)
-
-    # Build leaf angle density callable from LeafDistribution
-    leaf_angle_fn = θ_L -> FT(_pdf(ld.LD, 2θ_L / π) * ld.scaling)
-
-    for gcol in 1:ncol
-        μ₀ = FT(cos_zenith[gcol])
-        for ibnd in 1:nbnd
-            R_b = FT(canopy.leaf_r[ibnd, gcol])
-            T_b = FT(canopy.leaf_t[ibnd, gcol])
-            ω = R_b + T_b
-            if ω > eps(FT)
-                canopy.beta_dir[ibnd, gcol] = compute_beta_dir(μ₀, R_b, T_b, leaf_angle_fn; nθ, nφ)
-            else
-                canopy.beta_dir[ibnd, gcol] = FT(0.5)
-            end
+    rho, tau = Array(canopy.leaf_r), Array(canopy.leaf_t)
+    mu = FT.(Array(cos_zenith))
+    direct, diffuse = similar(rho), similar(rho)
+    projections = similar(mu)
+    for column in eachindex(mu)
+        # At night only diffuse geometry is used; choose an arbitrary valid
+        # reference zenith for the unused solar coefficients.
+        solar_mu = mu[column]>zero(FT) ? mu[column] : one(FT)
+        geom = CanopyOptics.FourSAILGeometry(
+            ld;
+            sza_deg = acosd(solar_mu),
+            vza_deg = zero(FT),
+            raa_deg = zero(FT),
+            quadrature,
+        )
+        projections[column] = geom.ks*solar_mu
+        for band in axes(rho, 1)
+            r, t = rho[band, column], tau[band, column]
+            omega = r+t
+            direct[band, column] =
+                iszero(omega) ? zero(FT) :
+                (geom.sdb*r+geom.sdf*t)/(geom.ks*omega)
+            diffuse[band, column] =
+                iszero(omega) ? zero(FT) : (geom.ddb*r+geom.ddf*t)/omega
         end
     end
+    copyto!(canopy.beta_dir, direct)
+    copyto!(canopy.beta_diffuse, diffuse)
+    copyto!(canopy.G_dir, projections)
+    fill!(canopy.G_hemi, one(FT)/FT(2))
     return nothing
 end
 

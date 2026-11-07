@@ -10,7 +10,9 @@ function rte_sw_2stream_solve!(
     nlev = nlay + 1
     tx, bx = _configure_threadblock(ncol)
     args = (flux_sw, op, bcs_sw, src_sw, nlay, ncol, as)
-    @cuda always_inline = true threads = (tx) blocks = (bx) rte_sw_2stream_solve_CUDA!(args...)
+    @cuda always_inline = true threads = (tx) blocks = (bx) rte_sw_2stream_solve_CUDA!(
+        args...,
+    )
     return nothing
 end
 
@@ -36,12 +38,24 @@ function rte_sw_2stream_solve_CUDA!(
         @inbounds begin
             compute_optical_props!(op, as, gcol)
             # call shortwave rte solver
-            rte_sw_2stream!(op, src_sw, bcs_sw, flux_sw, solar_frac, igpt, n_gpt, ibnd, nlev, gcol)
+            rte_sw_2stream!(
+                op,
+                src_sw,
+                bcs_sw,
+                flux_sw,
+                solar_frac,
+                igpt,
+                n_gpt,
+                ibnd,
+                nlev,
+                gcol,
+            )
             for ilev in 1:nlev
-                flux_net_sw[ilev, gcol] = flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
+                flux_net_sw[ilev, gcol] =
+                    flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
             end
         end
-        if μ₀ ≤ 0 # zero out columns with zenith angle ≥ π/2
+        if μ₀ ≤ 0 && isnothing(bcs_sw.inc_flux_diffuse) # zero out columns with zenith angle ≥ π/2
             for ilev in 1:nlev
                 flux_up_sw[ilev, gcol] = FT(0)
             end
@@ -72,8 +86,22 @@ function rte_sw_2stream_solve!(
     nlev = nlay + 1
     n_gpt = length(lookup_sw.solar_src_scaled)
     tx, bx = _configure_threadblock(ncol)
-    args = (flux, flux_sw, op, bcs_sw, src_sw, nlay, ncol, as, lookup_sw, lookup_sw_cld, lookup_sw_aero)
-    @cuda always_inline = true threads = (tx) blocks = (bx) rte_sw_2stream_solve_CUDA!(args...)
+    args = (
+        flux,
+        flux_sw,
+        op,
+        bcs_sw,
+        src_sw,
+        nlay,
+        ncol,
+        as,
+        lookup_sw,
+        lookup_sw_cld,
+        lookup_sw_aero,
+    )
+    @cuda always_inline = true threads = (tx) blocks = (bx) rte_sw_2stream_solve_CUDA!(
+        args...,
+    )
     return nothing
 end
 
@@ -121,24 +149,57 @@ function rte_sw_2stream_solve_CUDA!(
                     )
                 end
                 # compute optical properties
-                compute_optical_props!(op, as, gcol, igpt, lookup_sw, lookup_sw_cld, lookup_sw_aero)
+                compute_optical_props!(
+                    op,
+                    as,
+                    gcol,
+                    igpt,
+                    lookup_sw,
+                    lookup_sw_cld,
+                    lookup_sw_aero,
+                )
                 solar_frac = lookup_sw.solar_src_scaled[igpt]
                 ibnd = lookup_sw.band_data.major_gpt2bnd[igpt]
                 # rte shortwave solver
-                rte_sw_2stream!(op, src_sw, bcs_sw, flux, solar_frac, igpt, n_gpt, ibnd, nlev, gcol)
+                rte_sw_2stream!(
+                    op,
+                    src_sw,
+                    bcs_sw,
+                    flux,
+                    solar_frac,
+                    igpt,
+                    n_gpt,
+                    ibnd,
+                    nlev,
+                    gcol,
+                )
                 if igpt == 1
-                    map!(x -> x, view(flux_up_sw, :, gcol), view(flux_up, :, gcol))
-                    map!(x -> x, view(flux_dn_sw, :, gcol), view(flux_dn, :, gcol))
-                    map!(x -> x, view(flux_dn_dir_sw, :, gcol), view(flux_dn_dir, :, gcol))
+                    map!(
+                        x -> x,
+                        view(flux_up_sw, :, gcol),
+                        view(flux_up, :, gcol),
+                    )
+                    map!(
+                        x -> x,
+                        view(flux_dn_sw, :, gcol),
+                        view(flux_dn, :, gcol),
+                    )
+                    map!(
+                        x -> x,
+                        view(flux_dn_dir_sw, :, gcol),
+                        view(flux_dn_dir, :, gcol),
+                    )
                 else
                     for ilev in 1:nlev
                         flux_up_sw[ilev, gcol] += flux_up[ilev, gcol]
                         flux_dn_sw[ilev, gcol] += flux_dn[ilev, gcol]
                     end
-                    flux_dn_dir_sw[1, gcol] += flux_dn_dir[1, gcol]
+                    for level in 1:nlev
+                        flux_dn_dir_sw[level, gcol] += flux_dn_dir[level, gcol]
+                    end
                 end
             end
-            if μ₀ ≤ 0 # zero out columns with zenith angle ≥ π/2
+            if μ₀ ≤ 0 && isnothing(bcs_sw.inc_flux_diffuse) # zero out columns with zenith angle ≥ π/2
                 for ilev in 1:nlev
                     flux_up_sw[ilev, gcol] = FT(0)
                 end
@@ -147,7 +208,8 @@ function rte_sw_2stream_solve_CUDA!(
                 end
             end
             for ilev in 1:nlev
-                flux_net_sw[ilev, gcol] = flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
+                flux_net_sw[ilev, gcol] =
+                    flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
             end
         end
     end

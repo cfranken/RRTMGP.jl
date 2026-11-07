@@ -11,14 +11,29 @@ function rte_sw_2stream_canopy_solve!(
     lookup_sw_cld::Union{LookUpCld, Nothing},
     lookup_sw_aero::Union{LookUpAerosolMerra, Nothing},
     canopy::CanopyState,
+    rad_output::Union{CanopyRadiationOutput, Nothing} = nothing,
 )
     nlay, ncol = AtmosphericStates.get_dims(as)
     tx, bx = _configure_threadblock(ncol)
     args = (
-        flux, flux_sw, op_atm, op_exp, bcs_sw, src_sw,
-        nlay, ncol, as, lookup_sw, lookup_sw_cld, lookup_sw_aero, canopy,
+        flux,
+        flux_sw,
+        op_atm,
+        op_exp,
+        bcs_sw,
+        src_sw,
+        nlay,
+        ncol,
+        as,
+        lookup_sw,
+        lookup_sw_cld,
+        lookup_sw_aero,
+        canopy,
+        rad_output,
     )
-    @cuda always_inline = true threads = (tx) blocks = (bx) rte_sw_2stream_canopy_solve_CUDA!(args...)
+    @cuda always_inline = true threads = (tx) blocks = (bx) rte_sw_2stream_canopy_solve_CUDA!(
+        args...,
+    )
     return nothing
 end
 
@@ -36,6 +51,7 @@ function rte_sw_2stream_canopy_solve_CUDA!(
     lookup_sw_cld::Union{LookUpCld, Nothing},
     lookup_sw_aero::Union{LookUpAerosolMerra, Nothing},
     canopy::CanopyState,
+    rad_output,
 )
     gcol = threadIdx().x + (blockIdx().x - 1) * blockDim().x
     ncanlay = canopy.ncanlay
@@ -67,24 +83,74 @@ function rte_sw_2stream_canopy_solve_CUDA!(
                         cloud_state.mask_type,
                     )
                 end
-                compute_optical_props!(op_atm, as, gcol, igpt, lookup_sw, lookup_sw_cld, lookup_sw_aero)
+                compute_optical_props!(
+                    op_atm,
+                    as,
+                    gcol,
+                    igpt,
+                    lookup_sw,
+                    lookup_sw_cld,
+                    lookup_sw_aero,
+                )
                 solar_frac = lookup_sw.solar_src_scaled[igpt]
                 ibnd = lookup_sw.band_data.major_gpt2bnd[igpt]
-                fill_canopy_sw_optics!(op_exp, op_atm, canopy, ibnd, gcol, nlay_atm)
-                rte_sw_2stream!(op_exp, src_sw, bcs_sw, flux, solar_frac, igpt, n_gpt, ibnd, nlev_total, gcol, canopy)
+                fill_canopy_sw_optics!(
+                    op_exp,
+                    op_atm,
+                    canopy,
+                    ibnd,
+                    gcol,
+                    nlay_atm,
+                )
+                rte_sw_2stream!(
+                    op_exp,
+                    src_sw,
+                    bcs_sw,
+                    flux,
+                    solar_frac,
+                    igpt,
+                    n_gpt,
+                    ibnd,
+                    nlev_total,
+                    gcol,
+                    canopy,
+                )
                 if igpt == 1
-                    map!(x -> x, view(flux_up_sw, :, gcol), view(flux_up, :, gcol))
-                    map!(x -> x, view(flux_dn_sw, :, gcol), view(flux_dn, :, gcol))
-                    map!(x -> x, view(flux_dn_dir_sw, :, gcol), view(flux_dn_dir, :, gcol))
+                    map!(
+                        x -> x,
+                        view(flux_up_sw, :, gcol),
+                        view(flux_up, :, gcol),
+                    )
+                    map!(
+                        x -> x,
+                        view(flux_dn_sw, :, gcol),
+                        view(flux_dn, :, gcol),
+                    )
+                    map!(
+                        x -> x,
+                        view(flux_dn_dir_sw, :, gcol),
+                        view(flux_dn_dir, :, gcol),
+                    )
                 else
                     for ilev in 1:nlev_total
                         flux_up_sw[ilev, gcol] += flux_up[ilev, gcol]
                         flux_dn_sw[ilev, gcol] += flux_dn[ilev, gcol]
                     end
-                    flux_dn_dir_sw[1, gcol] += flux_dn_dir[1, gcol]
+                    for level in 1:nlev_total
+                        flux_dn_dir_sw[level, gcol] += flux_dn_dir[level, gcol]
+                    end
+                end
+                if !isnothing(rad_output)
+                    accumulate_canopy_band!(
+                        rad_output,
+                        flux,
+                        ibnd,
+                        gcol,
+                        ncanlay,
+                    )
                 end
             end
-            if μ₀ ≤ 0
+            if μ₀ ≤ 0 && isnothing(bcs_sw.inc_flux_diffuse)
                 for ilev in 1:nlev_total
                     flux_up_sw[ilev, gcol] = FT(0)
                 end
@@ -93,7 +159,8 @@ function rte_sw_2stream_canopy_solve_CUDA!(
                 end
             end
             for ilev in 1:nlev_total
-                flux_net_sw[ilev, gcol] = flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
+                flux_net_sw[ilev, gcol] =
+                    flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
             end
         end
     end

@@ -25,8 +25,24 @@ printstyled("==========================\n\n", color = color1)
     include("clear_sky_utils.jl")
 
     for FT in (Float32, Float64)
-        clear_sky(context, NoScatLWRTE, TwoStreamSWRTE, VmrGM, FT, toler_lw_noscat, toler_sw)
-        clear_sky(context, TwoStreamLWRTE, TwoStreamSWRTE, VmrGM, FT, toler_lw_2stream, toler_sw)
+        clear_sky(
+            context,
+            NoScatLWRTE,
+            TwoStreamSWRTE,
+            VmrGM,
+            FT,
+            toler_lw_noscat,
+            toler_sw,
+        )
+        clear_sky(
+            context,
+            TwoStreamLWRTE,
+            TwoStreamSWRTE,
+            VmrGM,
+            FT,
+            toler_lw_2stream,
+            toler_sw,
+        )
     end
 end
 
@@ -41,12 +57,33 @@ printstyled("=================================\n\n", color = color1)
 
     include("cloudy_sky_utils.jl")
     for FT in (Float32, Float64)
-        cloudy_sky(context, NoScatLWRTE, TwoStreamSWRTE, FT, toler_lw_noscat, toler_sw; ncol = 128, cldfrac = FT(1))
-        cloudy_sky(context, TwoStreamLWRTE, TwoStreamSWRTE, FT, toler_lw_2stream, toler_sw; ncol = 128, cldfrac = FT(1))
+        cloudy_sky(
+            context,
+            NoScatLWRTE,
+            TwoStreamSWRTE,
+            FT,
+            toler_lw_noscat,
+            toler_sw;
+            ncol = 128,
+            cldfrac = FT(1),
+        )
+        cloudy_sky(
+            context,
+            TwoStreamLWRTE,
+            TwoStreamSWRTE,
+            FT,
+            toler_lw_2stream,
+            toler_sw;
+            ncol = 128,
+            cldfrac = FT(1),
+        )
     end
 end
 
-printstyled("\n\nRRTMGP all-sky (gas + clouds + aerosols) tests\n", color = color1)
+printstyled(
+    "\n\nRRTMGP all-sky (gas + clouds + aerosols) tests\n",
+    color = color1,
+)
 printstyled("=================================\n\n", color = color1)
 @testset "RRTMGP all-sky (gas + clouds + aerosols) tests" begin
     context = ClimaComms.context()
@@ -89,11 +126,25 @@ end
 printstyled("\n\nOptics utilities tests\n", color = color1)
 printstyled("==============\n\n", color = color1)
 include("optics_utils.jl")
-printstyled("****************************************************************\n", color = color1)
+printstyled(
+    "****************************************************************\n",
+    color = color1,
+)
 
 printstyled("\n\nAqua tests\n", color = color1)
 printstyled("==============\n\n", color = color1)
 @testset "Aqua" begin
     include("aqua.jl")
 end
-printstyled("****************************************************************\n", color = color1)
+printstyled(
+    "****************************************************************\n",
+    color = color1,
+)
+
+@testset "Canopy transport regression" begin
+    include("canopy_transport_regression.jl")
+end
+
+@testset "Public canopy driver regression" begin
+    include("canopy_public_driver.jl")
+end

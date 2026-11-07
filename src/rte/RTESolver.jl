@@ -123,7 +123,18 @@ function solve_lw!(
     lookup_lw_aero::Union{LookUpAerosolMerra, Nothing} = nothing,
     metric_scaling::M = nothing,
 ) where {M}
-    rte_lw_2stream_solve!(context.device, fluxb, flux, src, bcs, op, as, lookup_lw, lookup_lw_cld, lookup_lw_aero)
+    rte_lw_2stream_solve!(
+        context.device,
+        fluxb,
+        flux,
+        src,
+        bcs,
+        op,
+        as,
+        lookup_lw,
+        lookup_lw_cld,
+        lookup_lw_aero,
+    )
     apply_metric_scaling!(flux, metric_scaling)
 end
 
@@ -203,7 +214,18 @@ function solve_sw!(
     lookup_sw_aero::Union{LookUpAerosolMerra, Nothing} = nothing,
     metric_scaling::M = nothing,
 ) where {M}
-    rte_sw_2stream_solve!(context.device, fluxb, flux, op, bcs, src, as, lookup_sw, lookup_sw_cld, lookup_sw_aero)
+    rte_sw_2stream_solve!(
+        context.device,
+        fluxb,
+        flux,
+        op,
+        bcs,
+        src,
+        as,
+        lookup_sw,
+        lookup_sw_cld,
+        lookup_sw_aero,
+    )
     apply_metric_scaling!(flux, metric_scaling)
 end
 
@@ -216,7 +238,16 @@ Uses physically-computed `beta_dir` for canopy layers and standard PIFM
 coefficients for atmospheric layers.
 """
 function solve_sw!(
-    (; context, op_atm, op_exp, src_exp, bcs, fluxb, flux, canopy)::TwoStreamSWCanopyRTE,
+    (;
+        context,
+        op_atm,
+        op_exp,
+        src_exp,
+        bcs,
+        fluxb,
+        flux,
+        canopy,
+    )::TwoStreamSWCanopyRTE,
     as::AtmosphericState,
     lookup_sw::LookUpSW,
     lookup_sw_cld::Union{LookUpCld, Nothing} = nothing,
@@ -224,9 +255,27 @@ function solve_sw!(
     metric_scaling::M = nothing;
     rad_output::Union{CanopyRadiationOutput, Nothing} = nothing,
 ) where {M}
+    if !isnothing(rad_output)
+        fill!(rad_output.apar_by_band, zero(eltype(rad_output.apar_by_band)))
+        fill!(
+            rad_output.incident_by_band,
+            zero(eltype(rad_output.incident_by_band)),
+        )
+    end
     rte_sw_2stream_canopy_solve!(
-        context.device, fluxb, flux, op_atm, op_exp, bcs, src_exp,
-        as, lookup_sw, lookup_sw_cld, lookup_sw_aero, canopy, rad_output,
+        context.device,
+        fluxb,
+        flux,
+        op_atm,
+        op_exp,
+        bcs,
+        src_exp,
+        as,
+        lookup_sw,
+        lookup_sw_cld,
+        lookup_sw_aero,
+        canopy,
+        rad_output,
     )
     apply_metric_scaling!(flux, metric_scaling)
 end

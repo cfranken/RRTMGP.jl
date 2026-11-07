@@ -1,4 +1,8 @@
 [deps]
+Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
+CanopyOptics = "a18e34a6-5dbe-4f38-a44b-e5141852e7a7"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"

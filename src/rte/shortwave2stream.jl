@@ -19,11 +19,23 @@ function rte_sw_2stream_solve!(
 
         ClimaComms.@threaded device for gcol in 1:ncol
             compute_optical_props!(op, as, gcol)
-            if cos_zenith[gcol] > 0 
+            if cos_zenith[gcol] > 0 || !isnothing(bcs_sw.inc_flux_diffuse)
                 # call shortwave rte solver
-                rte_sw_2stream!(op, src_sw, bcs_sw, flux_sw, solar_frac, igpt, n_gpt, ibnd, nlev, gcol)
+                rte_sw_2stream!(
+                    op,
+                    src_sw,
+                    bcs_sw,
+                    flux_sw,
+                    solar_frac,
+                    igpt,
+                    n_gpt,
+                    ibnd,
+                    nlev,
+                    gcol,
+                )
                 for ilev in 1:nlev
-                    flux_net_sw[ilev, gcol] = flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
+                    flux_net_sw[ilev, gcol] =
+                        flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
                 end
             else # zero out columns with zenith angle ≥ π/2
                 set_flux_to_zero!(flux_sw, gcol)
@@ -67,29 +79,65 @@ function rte_sw_2stream_solve!(
             end
         end
         for igpt in 1:n_gpt
-            ClimaComms.@threaded device for gcol in 1:ncol   
+            ClimaComms.@threaded device for gcol in 1:ncol
                 bld_cld_mask && Optics.build_cloud_mask!(
                     view(cloud_state.mask_sw, :, gcol),
                     view(cloud_state.cld_frac, :, gcol),
                     cloud_state.mask_type,
                 )
                 # compute optical properties
-                compute_optical_props!(op, as, gcol, igpt, lookup_sw, lookup_sw_cld, lookup_sw_aero)
-                if cos_zenith[gcol] > 0
+                compute_optical_props!(
+                    op,
+                    as,
+                    gcol,
+                    igpt,
+                    lookup_sw,
+                    lookup_sw_cld,
+                    lookup_sw_aero,
+                )
+                if cos_zenith[gcol] > 0 || !isnothing(bcs_sw.inc_flux_diffuse)
                     solar_frac = lookup_sw.solar_src_scaled[igpt]
                     ibnd = lookup_sw.band_data.major_gpt2bnd[igpt]
                     # call rte shortwave solver
-                    rte_sw_2stream!(op, src_sw, bcs_sw, flux, solar_frac, igpt, n_gpt, ibnd, nlev, gcol)
+                    rte_sw_2stream!(
+                        op,
+                        src_sw,
+                        bcs_sw,
+                        flux,
+                        solar_frac,
+                        igpt,
+                        n_gpt,
+                        ibnd,
+                        nlev,
+                        gcol,
+                    )
                     if igpt == 1
-                        map!(x -> x, view(flux_up_sw, :, gcol), view(flux_up, :, gcol))
-                        map!(x -> x, view(flux_dn_sw, :, gcol), view(flux_dn, :, gcol))
-                        map!(x -> x, view(flux_dn_dir_sw, :, gcol), view(flux_dn_dir, :, gcol))
+                        map!(
+                            x -> x,
+                            view(flux_up_sw, :, gcol),
+                            view(flux_up, :, gcol),
+                        )
+                        map!(
+                            x -> x,
+                            view(flux_dn_sw, :, gcol),
+                            view(flux_dn, :, gcol),
+                        )
+                        map!(
+                            x -> x,
+                            view(flux_dn_dir_sw, :, gcol),
+                            view(flux_dn_dir, :, gcol),
+                        )
                     else
                         for ilev in 1:nlev
-                            @inbounds flux_up_sw[ilev, gcol] += flux_up[ilev, gcol]
-                            @inbounds flux_dn_sw[ilev, gcol] += flux_dn[ilev, gcol]
+                            @inbounds flux_up_sw[ilev, gcol] +=
+                                flux_up[ilev, gcol]
+                            @inbounds flux_dn_sw[ilev, gcol] +=
+                                flux_dn[ilev, gcol]
                         end
-                        @inbounds flux_dn_dir_sw[1, gcol] += flux_dn_dir[1, gcol]
+                        @inbounds for level in 1:nlev
+                            flux_dn_dir_sw[level, gcol] +=
+                                flux_dn_dir[level, gcol]
+                        end
                     end
                 else # zero out columns with zenith angle ≥ π/2
                     set_flux_to_zero!(flux_sw, gcol)
@@ -98,9 +146,10 @@ function rte_sw_2stream_solve!(
         end
 
         ClimaComms.@threaded device for gcol in 1:ncol
-            if cos_zenith[gcol] > 0
+            if cos_zenith[gcol] > 0 || !isnothing(bcs_sw.inc_flux_diffuse)
                 for ilev in 1:nlev
-                    flux_net_sw[ilev, gcol] = flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
+                    flux_net_sw[ilev, gcol] =
+                        flux_up_sw[ilev, gcol] - flux_dn_sw[ilev, gcol]
                 end
             end
         end
@@ -113,7 +162,7 @@ end
 Computes cell properties (transmittance and reflectance) for direct and diffuse radiation
 Two-stream solutions to direct and diffuse reflectance and transmittance for a layer
 with optical depth tau, single scattering albedo w0, and asymmetery parameter g.
- 
+
 Equations are developed in Meador and Weaver, 1980,
 doi:10.1175/1520-0469(1980)037<0630:TSATRT>2.0.CO;2
 """
@@ -133,7 +182,8 @@ function sw_2stream_coeffs(τ::FT, ssa::FT, g::FT, μ₀::FT) where {FT}
     exp_minus2ktau = exp_minusktau * exp_minusktau
 
     # Refactored to avoid rounding errors when k, gamma1 are of very different magnitudes
-    RT_term = FT(1) / (k * (FT(1) + exp_minus2ktau) + γ1 * (FT(1) - exp_minus2ktau))
+    RT_term =
+        FT(1) / (k * (FT(1) + exp_minus2ktau) + γ1 * (FT(1) - exp_minus2ktau))
 
     Rdif = RT_term * γ2 * (FT(1) - exp_minus2ktau) # Eqn. 25
     Tdif = RT_term * FT(2) * k * exp_minusktau     # Eqn. 26
@@ -156,7 +206,8 @@ function sw_2stream_coeffs(τ::FT, ssa::FT, g::FT, μ₀::FT) where {FT}
 
     Rdir_unconstrained =
         RT_term * (
-            (FT(1) - k_μ) * (α2 + k_γ3) - (FT(1) + k_μ) * (α2 - k_γ3) * exp_minus2ktau -
+            (FT(1) - k_μ) * (α2 + k_γ3) -
+            (FT(1) + k_μ) * (α2 - k_γ3) * exp_minus2ktau -
             FT(2) * (k_γ3 - α2 * k_μ) * exp_minusktau * T₀
         )
     #
@@ -167,11 +218,12 @@ function sw_2stream_coeffs(τ::FT, ssa::FT, g::FT, μ₀::FT) where {FT}
     #
     Tdir_unconstrained =
         -RT_term * (
-            (FT(1) + k_μ) * (α1 + k_γ4) * T₀ - (FT(1) - k_μ) * (α1 - k_γ4) * exp_minus2ktau * T₀ -
+            (FT(1) + k_μ) * (α1 + k_γ4) * T₀ -
+            (FT(1) - k_μ) * (α1 - k_γ4) * exp_minus2ktau * T₀ -
             FT(2) * (k_γ4 + α1 * k_μ) * exp_minusktau
         )
     # Final check that energy is not spuriously created, by recognizing that
-    # the beam can either be reflected, penetrate unscattered to the base of a layer, 
+    # the beam can either be reflected, penetrate unscattered to the base of a layer,
     # or penetrate through but be scattered on the way - the rest is absorbed
     # Makes the equations safer in single precision. Credit: Robin Hogan, Peter Ukkonen
     Rdir = max(FT(0), min(Rdir_unconstrained, (FT(1) - T₀)))
@@ -231,14 +283,18 @@ function rte_sw_2stream!(
         @inbounds τ_sum += τ[ilay, gcol]
     end
     # Direct-beam and source for diffuse radiation
-    flux_dn_dir_top = toa_flux * solar_frac * μ₀
+    flux_dn_dir_top = toa_flux * solar_frac * max(μ₀, zero(FT))
+    @inbounds flux_dn_dir[nlev, gcol] = flux_dn_dir_top
     flux_dn_dir_bot = flux_dn_dir_top * exp(-τ_sum / max(μ₀, eps(FT))) # store value at surface
     @inbounds flux_dn_dir[1, gcol] = flux_dn_dir_bot # store value at surface
     sfc_source = flux_dn_dir_bot * sfc_alb_direct
 
-    @inbounds flux_dn[nlev, gcol] = FT(0) # set to incoming flux when provided?
+    @inbounds flux_dn[nlev, gcol] =
+        isnothing(bcs_sw.inc_flux_diffuse) ? zero(FT) :
+        bcs_sw.inc_flux_diffuse[gcol, igpt]
     # Albedo of lowest level is the surface albedo...
-    @inbounds surface_albedo = albedo[1, gcol] = bcs_sw.sfc_alb_diffuse[ibnd, gcol]
+    @inbounds surface_albedo =
+        albedo[1, gcol] = bcs_sw.sfc_alb_diffuse[ibnd, gcol]
     # ... and source of diffuse radiation is surface emission
     @inbounds src[1, gcol] = sfc_source
     # From bottom to top of atmosphere --
@@ -247,10 +303,11 @@ function rte_sw_2stream!(
     albedo_ilev, src_ilev = surface_albedo, sfc_source
     @inbounds for ilev in 1:nlay
         τ_ilev, ssa_ilev, g_ilev = τ[ilev, gcol], ssa[ilev, gcol], g[ilev, gcol]
-        (Rdir, Tdir, _, Rdif, Tdif) = sw_2stream_coeffs(τ_ilev, ssa_ilev, g_ilev, μ₀)
+        (Rdir, Tdir, _, Rdif, Tdif) =
+            sw_2stream_coeffs(τ_ilev, ssa_ilev, g_ilev, μ₀)
         denom = FT(1) / (FT(1) - Rdif * albedo_ilev)  # Eq 10
         albedo_ilevplus1 = Rdif + Tdif * Tdif * albedo_ilev * denom # Equation 9
-        # 
+        #
         # Equation 11 -- source is emitted upward radiation at top of layer plus
         # radiation emitted at bottom of layer,
         # transmitted through the layer and reflected from layers below (Tdiff*src*albedo)
@@ -259,8 +316,10 @@ function rte_sw_2stream!(
         flux_dn_dir_ilevplus1 = flux_dn_dir_top * exp(-τ_cum / max(μ₀, eps(FT)))
         src_up_ilev = Rdir * flux_dn_dir_ilevplus1 #flux_dn_dir[ilev + 1]
         src_dn_ilev = Tdir * flux_dn_dir_ilevplus1 #flux_dn_dir[ilev + 1]
-        src_ilevplus1 = src_up_ilev + Tdif * denom * (src_ilev + albedo_ilev * src_dn_ilev)
-        albedo[ilev + 1, gcol], src[ilev + 1, gcol] = albedo_ilevplus1, src_ilevplus1
+        src_ilevplus1 =
+            src_up_ilev + Tdif * denom * (src_ilev + albedo_ilev * src_dn_ilev)
+        albedo[ilev + 1, gcol], src[ilev + 1, gcol] =
+            albedo_ilevplus1, src_ilevplus1
         albedo_ilev = albedo_ilevplus1
         src_ilev = src_ilevplus1
     end
@@ -278,17 +337,21 @@ function rte_sw_2stream!(
     @inbounds while ilev ≥ 1
         τ_ilev, ssa_ilev, g_ilev = τ[ilev, gcol], ssa[ilev, gcol], g[ilev, gcol]
         albedo_ilev, src_ilev = albedo[ilev, gcol], src[ilev, gcol]
-        (_, Tdir, _, Rdif, Tdif) = sw_2stream_coeffs(τ_ilev, ssa_ilev, g_ilev, μ₀)
+        (_, Tdir, _, Rdif, Tdif) =
+            sw_2stream_coeffs(τ_ilev, ssa_ilev, g_ilev, μ₀)
         denom = FT(1) / (FT(1) - Rdif * albedo_ilev)  # Eq 10
         src_dn_ilev = Tdir * flux_dn_dir_top * exp(-τ_cum / max(μ₀, eps(FT)))
         τ_cum += τ_ilev
-        flux_dn_ilev = (Tdif * flux_dn_ilevplus1 + # Equation 13
-                        Rdif * src_ilev +
-                        src_dn_ilev) * denom
+        flux_dn_ilev =
+            (Tdif * flux_dn_ilevplus1 + # Equation 13
+             Rdif * src_ilev +
+             src_dn_ilev) * denom
         flux_up[ilev, gcol] =
             flux_dn_ilev * albedo_ilev + # Equation 12
             src_ilev
-        flux_dn[ilev, gcol] = flux_dn_ilev + flux_dn_dir_top * exp(-τ_cum / max(μ₀, eps(FT)))
+        flux_dn_dir[ilev, gcol] =
+            flux_dn_dir_top * exp(-τ_cum / max(μ₀, eps(FT)))
+        flux_dn[ilev, gcol] = flux_dn_ilev + flux_dn_dir[ilev, gcol]
         flux_dn_ilevplus1 = flux_dn_ilev
         ilev -= 1
     end

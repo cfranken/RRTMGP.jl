@@ -1,7 +1,9 @@
 """
     canopy_2stream_props(R_b::FT, T_b::FT, G_val::FT, LAI_layer::FT) where {FT}
 
-Map canopy leaf properties to TwoStream parameters for one layer and band.
+Legacy atmospheric-equivalent mapping; not used by the canopy solver.
+This mapping cannot represent independent diffuse and direct canopy geometry.
+Use `canopy_layer_coeffs` for canopy transport.
 
 Returns `(τ, ssa, g_eff)` where:
   - `τ = G(μ₀) × LAI_layer` (optical depth)
@@ -12,12 +14,18 @@ The asymmetry parameter `g_eff` is derived from the PIFM relation between
 `γ₁`, `γ₂` and the hemispheric backscatter fraction `β = R/(R+T)`:
   `g = 1 - β(8 - 2ω) / (3ω)`
 """
-function canopy_2stream_props(R_b::FT, T_b::FT, G_val::FT, LAI_layer::FT) where {FT}
+function canopy_2stream_props(
+    R_b::FT,
+    T_b::FT,
+    G_val::FT,
+    LAI_layer::FT,
+) where {FT}
     τ = G_val * LAI_layer
     ω = R_b + T_b
     if ω > eps(FT)
         β = R_b / ω
-        g_eff = clamp(FT(1) - β * (FT(8) - FT(2) * ω) / (FT(3) * ω), FT(-1), FT(1))
+        g_eff =
+            clamp(FT(1) - β * (FT(8) - FT(2) * ω) / (FT(3) * ω), FT(-1), FT(1))
     else
         g_eff = FT(0)
     end
@@ -29,13 +37,19 @@ end
 
 Two-stream coefficients for canopy layers with physically-computed γ₃.
 
-Like `sw_2stream_coeffs` but uses `β_dir` (directional backscatter from leaf angle
-geometry) as γ₃ instead of the PIFM approximation `γ₃ = (2 - 3μ₀g)/4`.
-γ₁ and γ₂ still use `g_eff` (correct for diffuse hemispherically-averaged scattering).
+Legacy atmospheric-equivalent coefficients, retained for explicit old callers.
+The production canopy sweep uses `canopy_layer_coeffs` and separate diffuse
+geometry; an atmospheric effective asymmetry does not generally reproduce it.
 
 Returns `(Rdir, Tdir, Tnoscat, Rdif, Tdif)` — same tuple as `sw_2stream_coeffs`.
 """
-function canopy_sw_2stream_coeffs(τ::FT, ssa::FT, g::FT, μ₀::FT, β_dir::FT) where {FT}
+function canopy_sw_2stream_coeffs(
+    τ::FT,
+    ssa::FT,
+    g::FT,
+    μ₀::FT,
+    β_dir::FT,
+) where {FT}
     k_min = sqrt(eps(FT))
     # PIFM γ₁, γ₂ from g_eff (hemispheric, correct for diffuse)
     γ1 = (FT(8) - ssa * (FT(5) + FT(3) * g)) * FT(0.25)
@@ -50,7 +64,8 @@ function canopy_sw_2stream_coeffs(τ::FT, ssa::FT, g::FT, μ₀::FT, β_dir::FT)
     exp_minusktau = exp(-τ * k)
     exp_minus2ktau = exp_minusktau * exp_minusktau
 
-    RT_term = FT(1) / (k * (FT(1) + exp_minus2ktau) + γ1 * (FT(1) - exp_minus2ktau))
+    RT_term =
+        FT(1) / (k * (FT(1) + exp_minus2ktau) + γ1 * (FT(1) - exp_minus2ktau))
 
     Rdif = RT_term * γ2 * (FT(1) - exp_minus2ktau)
     Tdif = RT_term * FT(2) * k * exp_minusktau
@@ -69,12 +84,14 @@ function canopy_sw_2stream_coeffs(τ::FT, ssa::FT, g::FT, μ₀::FT, β_dir::FT)
 
     Rdir_unconstrained =
         RT_term * (
-            (FT(1) - k_μ) * (α2 + k_γ3) - (FT(1) + k_μ) * (α2 - k_γ3) * exp_minus2ktau -
+            (FT(1) - k_μ) * (α2 + k_γ3) -
+            (FT(1) + k_μ) * (α2 - k_γ3) * exp_minus2ktau -
             FT(2) * (k_γ3 - α2 * k_μ) * exp_minusktau * T₀
         )
     Tdir_unconstrained =
         -RT_term * (
-            (FT(1) + k_μ) * (α1 + k_γ4) * T₀ - (FT(1) - k_μ) * (α1 - k_γ4) * exp_minus2ktau * T₀ -
+            (FT(1) + k_μ) * (α1 + k_γ4) * T₀ -
+            (FT(1) - k_μ) * (α1 - k_γ4) * exp_minus2ktau * T₀ -
             FT(2) * (k_γ4 + α1 * k_μ) * exp_minusktau
         )
     Rdir = max(FT(0), min(Rdir_unconstrained, (FT(1) - T₀)))
@@ -115,7 +132,9 @@ function fill_canopy_sw_optics!(
 
     @inbounds for ilay in 1:ncanlay
         lai = canopy.lai_layer[ilay, gcol]
-        τ_c, ω_c, g_c = canopy_2stream_props(FT(R_b), FT(T_b), FT(G_dir), FT(lai))
+        # The expanded optical-depth buffer is for beam attenuation only.
+        # Canopy diffuse coefficients come directly from independent rates.
+        τ_c, ω_c, g_c = FT(G_dir)*FT(lai), FT(R_b)+FT(T_b), zero(FT)
         op_exp.τ[ilay, gcol] = τ_c
         op_exp.ssa[ilay, gcol] = ω_c
         op_exp.g[ilay, gcol] = g_c
