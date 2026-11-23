@@ -220,6 +220,8 @@ with coupled atmosphere-canopy radiative transfer.
 
 Carries two sets of optical properties: `op_atm` (atmospheric dimensions for
 `compute_optical_props!`) and `op_exp` (expanded column = atmosphere + canopy).
+When `canopy.sw_layout` is configured, the CPU solver uses the canopy interval
+soil albedos as its lower boundary data. CUDA supports only the default layout.
 
 # Fields
 $(DocStringExtensions.FIELDS)

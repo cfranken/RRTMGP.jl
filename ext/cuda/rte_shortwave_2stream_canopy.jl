@@ -13,7 +13,10 @@ function rte_sw_2stream_canopy_solve!(
     canopy::CanopyState,
     rad_output::Union{CanopyRadiationOutput, Nothing} = nothing,
 )
+    isnothing(canopy.sw_layout) ||
+        throw(ArgumentError("Canopy shortwave subband layouts are supported on CPU only"))
     nlay, ncol = AtmosphericStates.get_dims(as)
+    check_canopy_sw_dimensions(canopy, bcs_sw, get_n_bnd(lookup_sw), ncol, eltype(flux.flux_up))
     tx, bx = _configure_threadblock(ncol)
     args = (
         flux,

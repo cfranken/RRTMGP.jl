@@ -25,6 +25,7 @@ function rte_sw_2stream!(
     nlev::Int,
     gcol::Int,
     canopy::CanopyState,
+    canopy_coefficients = nothing,
 ) where {FT}
     nlay = nlev - 1
     ncanlay = canopy.ncanlay
@@ -46,7 +47,9 @@ function rte_sw_2stream!(
         for layer in 1:nlay
             u, d, _, r, t =
                 layer<=ncanlay ?
-                canopy_layer_coeffs(canopy, layer, ibnd, gcol, mu0) :
+                (isnothing(canopy_coefficients) ?
+                 canopy_layer_coeffs(canopy, layer, ibnd, gcol, mu0) :
+                 canopy_coefficients[layer, ibnd, gcol]) :
                 sw_2stream_coeffs(
                     τ[layer, gcol],
                     ssa[layer, gcol],
@@ -68,7 +71,9 @@ function rte_sw_2stream!(
         for layer in nlay:-1:1
             _, d, _, r, t =
                 layer<=ncanlay ?
-                canopy_layer_coeffs(canopy, layer, ibnd, gcol, mu0) :
+                (isnothing(canopy_coefficients) ?
+                 canopy_layer_coeffs(canopy, layer, ibnd, gcol, mu0) :
+                 canopy_coefficients[layer, ibnd, gcol]) :
                 sw_2stream_coeffs(
                     τ[layer, gcol],
                     ssa[layer, gcol],
@@ -82,6 +87,30 @@ function rte_sw_2stream!(
             flux_dn[layer, gcol] = diffuse+flux_dn_dir[layer, gcol]
         end
     end
+    return nothing
+end
+
+include("sw_canopy_subbands.jl")
+
+function check_canopy_sw_dimensions(canopy, bcs, nbnd, ncol, ::Type{FT}) where {FT}
+    layout = canopy.sw_layout
+    Canopy.check_sw_layout(layout, nbnd, FT)
+    nsw = isnothing(layout) ? nbnd : length(layout.weights)
+    for name in (
+        :leaf_r, :leaf_t, :beta_dir, :beta_diffuse, :soil_alb_direct, :soil_alb_diffuse,
+        :f_cab_band, :f_car_band,
+    )
+        size(getfield(canopy, name)) == (nsw, ncol) ||
+            throw(DimensionMismatch("canopy.$name must have size ($nsw, $ncol)"))
+    end
+    for name in (:sfc_alb_direct, :sfc_alb_diffuse)
+        size(getfield(bcs, name)) == (nsw, ncol) ||
+            throw(DimensionMismatch("bcs.$name must have size ($nsw, $ncol)"))
+    end
+    size(canopy.lai_layer) == (canopy.ncanlay, ncol) ||
+        throw(DimensionMismatch("Canopy LAI must have one row per layer and one column per atmospheric column"))
+    size(canopy.G_dir) == size(canopy.G_hemi) == (ncol,) ||
+        throw(DimensionMismatch("Canopy geometry must have one value per atmospheric column"))
     return nothing
 end
 
@@ -115,6 +144,9 @@ function rte_sw_2stream_canopy_solve!(
     nlay_total = nlay_atm + ncanlay
     nlev_total = nlay_total + 1
     n_gpt = length(lookup_sw.solar_src_scaled)
+    FT = eltype(flux.flux_up)
+    check_canopy_sw_dimensions(canopy, bcs_sw, LookUpTables.get_n_bnd(lookup_sw), ncol, FT)
+    subbands = isnothing(canopy.sw_layout) ? nothing : prepare_canopy_subbands(device, canopy, bcs_sw, FT)
     @inbounds begin
         (; cloud_state, aerosol_state) = as
         bld_cld_mask = cloud_state isa CloudState
@@ -124,7 +156,6 @@ function rte_sw_2stream_canopy_solve!(
         flux_net_sw = flux_sw.flux_net
         (; flux_up, flux_dn, flux_dn_dir) = flux
         cos_zenith = bcs_sw.cos_zenith
-        FT = eltype(flux_up)
         if aerosol_state isa AerosolState
             ClimaComms.@threaded device for gcol in 1:ncol
                 Optics.compute_aero_mask!(
@@ -153,29 +184,21 @@ function rte_sw_2stream_canopy_solve!(
                 if cos_zenith[gcol] > 0 || !isnothing(bcs_sw.inc_flux_diffuse)
                     solar_frac = lookup_sw.solar_src_scaled[igpt]
                     ibnd = lookup_sw.band_data.major_gpt2bnd[igpt]
-                    # Fill expanded column (atm + canopy)
-                    fill_canopy_sw_optics!(
-                        op_exp,
-                        op_atm,
-                        canopy,
-                        ibnd,
-                        gcol,
-                        nlay_atm,
-                    )
-                    # Solve with canopy-aware coefficient dispatch
-                    rte_sw_2stream!(
-                        op_exp,
-                        src_sw,
-                        bcs_sw,
-                        flux,
-                        solar_frac,
-                        igpt,
-                        n_gpt,
-                        ibnd,
-                        nlev_total,
-                        gcol,
-                        canopy,
-                    )
+                    if isnothing(canopy.sw_layout)
+                        # Preserve the original sweep and accumulation for the unsplit solve.
+                        fill_canopy_sw_optics!(
+                            op_exp, op_atm, canopy, ibnd, gcol, nlay_atm,
+                        )
+                        rte_sw_2stream!(
+                            op_exp, src_sw, bcs_sw, flux, solar_frac, igpt,
+                            n_gpt, ibnd, nlev_total, gcol, canopy,
+                        )
+                    else
+                        solve_canopy_subbands!(
+                            op_atm, op_exp, src_sw, bcs_sw, flux, solar_frac,
+                            igpt, n_gpt, ibnd, nlay_atm, gcol, canopy, subbands, rad_output,
+                        )
+                    end
                     # Accumulate fluxes
                     if igpt == 1
                         map!(

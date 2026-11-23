@@ -255,7 +255,23 @@ function solve_sw!(
     metric_scaling::M = nothing;
     rad_output::Union{CanopyRadiationOutput, Nothing} = nothing,
 ) where {M}
+    layout = canopy.sw_layout
+    nbnd_sw = LookUpTables.get_n_bnd(lookup_sw)
     if !isnothing(rad_output)
+        Canopy.check_canopy_output_layout(rad_output, canopy)
+        _, ncol = AtmosphericStates.get_dims(as)
+        ncanlay = canopy.ncanlay
+        size(rad_output.apar_by_band) == (nbnd_sw, ncanlay, ncol) &&
+            size(rad_output.incident_by_band) == (nbnd_sw, ncol) ||
+            throw(DimensionMismatch("Radiation output and atmospheric band dimensions differ"))
+        if !isnothing(layout)
+            nsw = length(layout.weights)
+            size(rad_output.apar_by_subband) == (nsw, ncanlay, ncol) &&
+                size(rad_output.incident_by_subband) == (nsw, ncol) ||
+                throw(DimensionMismatch("Radiation output and canopy interval dimensions differ"))
+            fill!(rad_output.apar_by_subband, zero(eltype(rad_output.apar_by_subband)))
+            fill!(rad_output.incident_by_subband, zero(eltype(rad_output.incident_by_subband)))
+        end
         fill!(rad_output.apar_by_band, zero(eltype(rad_output.apar_by_band)))
         fill!(
             rad_output.incident_by_band,

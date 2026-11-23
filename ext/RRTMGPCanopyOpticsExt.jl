@@ -20,7 +20,12 @@ Band-average PROSPECT leaf R/T onto RRTMGP SW bands and fill `canopy.leaf_r`, `c
 Also computes per-band chlorophyll and carotenoid absorption fractions (`f_cab_band`, `f_car_band`).
 
 `leaf` is a `LeafProspectProProperties`, `opti` is from `createLeafOpticalStruct`,
-and `bnd_lims_wn` is `(2, nbnd)` array of band wavenumber limits in cm⁻¹.
+and `bnd_lims_wn` gives lower and upper wavenumber limits in cm⁻¹ for each
+shortwave optics row, in layout order when a subband layout is configured.
+This helper averages wavelength samples without spectral weighting. At a shared
+boundary within a split band, the sample belongs to the longer-wavelength
+interval. Whole bands use inclusive bounds. Callers can fill the optics arrays
+directly with flux-weighted interval means.
 
 Returns a `BitVector` indicating which bands overlap with the PROSPECT wavelength range.
 """
@@ -30,6 +35,8 @@ function fill_leaf_optics!(
     opti::LeafOpticalProperties,
     bnd_lims_wn::AbstractMatrix,
 )
+    size(bnd_lims_wn) == (2, size(canopy.leaf_r, 1)) ||
+        throw(DimensionMismatch("Supply two wavenumber bounds per canopy shortwave optics row"))
     T_leaf, R_leaf = prospect(leaf, opti)
     λ_nm = ustrip.(u"nm", opti.λ)
 
@@ -47,13 +54,25 @@ function fill_leaf_optics!(
     nbnd = size(bnd_lims_wn, 2)
     ncol = size(canopy.leaf_r, 2)
     band_in_prospect = falses(nbnd)
+    layout = canopy.sw_layout
+    wn_samples = if !isnothing(layout) && any(r -> length(r) > 1, layout.band_intervals)
+        WT = typeof(float(bnd_lims_wn[1, 1]))
+        WT(1e7) ./ WT.(λ_nm)
+    end
 
     for ibnd in 1:nbnd
         wn_lo, wn_hi = bnd_lims_wn[1, ibnd], bnd_lims_wn[2, ibnd]
         λ_hi_nm = 1e7 / wn_lo
         λ_lo_nm = 1e7 / wn_hi
 
-        idx = findall(λ_lo_nm .≤ λ_nm .≤ λ_hi_nm)
+        intervals = isnothing(layout) ? (ibnd:ibnd) : layout.band_intervals[layout.parent_band[ibnd]]
+        idx = if length(intervals) == 1
+            findall(λ_lo_nm .≤ λ_nm .≤ λ_hi_nm)
+        elseif any(j -> j != ibnd && bnd_lims_wn[2, j] == wn_lo, intervals)
+            findall(wn_lo .< wn_samples .≤ wn_hi)
+        else
+            findall(wn_lo .≤ wn_samples .≤ wn_hi)
+        end
 
         if !isempty(idx)
             R_avg = sum(R_leaf[idx]) / length(idx)

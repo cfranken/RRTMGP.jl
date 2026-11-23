@@ -147,4 +147,5 @@ end
 
 @testset "Public canopy driver regression" begin
     include("canopy_public_driver.jl")
+    include("canopy_subbands.jl")
 end
